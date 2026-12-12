@@ -747,9 +747,9 @@ local function librarySteamappsDirs()
     return dirs
 end
 
-local function inspectAppManifest(appId)
+local function inspectAppManifest(appId, dirs)
     local foundEmpty = false
-    for _, dir in ipairs(librarySteamappsDirs()) do
+    for _, dir in ipairs(dirs or librarySteamappsDirs()) do
         local text = readFile(dir .. "/appmanifest_" .. tostring(appId) .. ".acf", 262144)
         if text then
             local manifestAppId = tonumber(text:match('"appid"%s+"(%d+)"'))
@@ -828,8 +828,9 @@ local function observeRemoteLibraries()
     return changed
 end
 
-local function checkEmptyInstalls(user)
+local function checkEmptyInstalls(user, dirs)
     if not user then return false end
+    dirs = dirs or librarySteamappsDirs()
     local stableNeeded = tonumber(os.getenv("HOLLOWBRIDGE_EMPTY_STABLE_COUNT")) or 2
     local changed = false
     local now = nowSec()
@@ -837,7 +838,7 @@ local function checkEmptyInstalls(user)
         for appId, row in pairs(byApp) do
             if row.present == 1 and row.recovered == 0
                 and (row.state == "baseline" or row.state == "prepared" or row.state == "prepared_optional_missing") then
-                local mStatus = inspectAppManifest(appId)
+                local mStatus = inspectAppManifest(appId, dirs)
                 if mStatus == "empty_install" and not isGenuineSubscribed(user, appId) then
                     local count = (H.emptySeen[appId] or 0) + 1
                     H.emptySeen[appId] = count
@@ -860,6 +861,17 @@ local function checkEmptyInstalls(user)
     return changed
 end
 
+local function rotateWorkerLog(logPath)
+    local f = io.open(logPath, "rb")
+    if not f then return end
+    local size = f:seek("end") or 0
+    f:close()
+    if size > 512 * 1024 then
+        os.remove(logPath .. ".1")
+        os.rename(logPath, logPath .. ".1")
+    end
+end
+
 local function spawnBackgroundWorker(args, statusFile)
     os.remove(statusFile)
     os.remove(statusFile .. ".tmp")
@@ -878,6 +890,7 @@ local function spawnBackgroundWorker(args, statusFile)
         inner = cleanEnv .. shellQuote(hostLauncher) .. " --host -- " .. inner
     end
     local logPath = dir .. "/worker.log"
+    rotateWorkerLog(logPath)
     local fullCmd = "(umask 077; " .. inner .. " </dev/null >>" .. shellQuote(logPath) .. " 2>&1) &"
     os.execute(fullCmd)
     return true
@@ -932,7 +945,7 @@ local function pollWorker()
     return false
 end
 
-local function startNextWorker(user)
+local function startNextWorker(user, dirs)
     if H.activeWorker or not user then return false end
     local dir = ensureStateDir()
     if not dir then return false end
@@ -984,7 +997,7 @@ local function startNextWorker(user)
             row.updated = now
             dirty = true
         else
-            local mStatus = inspectAppManifest(appId)
+            local mStatus = inspectAppManifest(appId, dirs)
             if mStatus == "installed_with_content" then
                 row.state = "ignored"
                 row.reason = "already_installed"
@@ -1038,10 +1051,11 @@ local function step(force)
     observeRemoteLibraries()
     local user = getLoggedOnUser()
     if user then
-        checkEmptyInstalls(user)
-        startNextWorker(user)
+        local dirs = librarySteamappsDirs()
+        checkEmptyInstalls(user, dirs)
+        startNextWorker(user, dirs)
         if H.activeWorker and pollWorker() then
-            startNextWorker(user)
+            startNextWorker(user, dirs)
             if H.activeWorker then
                 pollWorker()
             end
@@ -1123,6 +1137,7 @@ if HOLLOWBRIDGE_TEST_MODE then
         pollWorker = pollWorker,
         startNextWorker = startNextWorker,
         inspectAppManifest = inspectAppManifest,
+        rotateWorkerLog = rotateWorkerLog,
         materializeWorker = materializeWorker,
     }
 end

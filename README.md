@@ -37,6 +37,8 @@ No extra interface or manual preparation needed.
 
 ## Notes
 
+During a library check, HollowBridge reads the directory list once and reuses it for each app manifest. Before a worker launch, a log larger than 512 KiB rotates to `worker.log.1`. [Maintenance notes and validation](CHANGELOG.md)
+
 - Steam and RemotePlaySync must be running on both devices.
 - Both devices need a working Hubcap API key to retrieve the required game data.
 - Games already installed or owned through Steam are left alone.
